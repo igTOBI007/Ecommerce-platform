@@ -4,7 +4,7 @@ A full-stack e-commerce application built step by step with Spring Boot, Postgre
 
 > Work in progress. This README grows as the project does.
 
-# Tech Stack
+## Tech Stack
 
 **Backend**
 - Java 21, Spring Boot 4
@@ -31,9 +31,36 @@ A full-stack e-commerce application built step by step with Spring Boot, Postgre
 - Live deployment
 
 ## Repository Structure
+
+```
 ecommerce-platform/
 ├── backend/     Spring Boot API
+├── docs/        Design notes
 └── frontend/    React app (coming in Phase 7)
+```
+
+## Domain Model
+
+```mermaid
+erDiagram
+    USERS }o--o{ ROLES : "user_roles"
+    USERS ||--o| CARTS : owns
+    USERS ||--o{ ORDERS : places
+    CARTS ||--o{ CART_ITEMS : contains
+    ORDERS ||--o{ ORDER_ITEMS : contains
+    CATEGORIES ||--o{ PRODUCTS : groups
+    PRODUCTS ||--o{ CART_ITEMS : "added to"
+    PRODUCTS ||--o{ ORDER_ITEMS : "ordered as"
+```
+
+| Entity | Purpose |
+|---|---|
+| User, Role | Accounts and their permissions (many-to-many) |
+| Category, Product | The catalog, where each product belongs to one category |
+| Cart, CartItem | A user's current basket, one cart per user |
+| Order, OrderItem | A completed purchase, with the price recorded at purchase time |
+
+The reasoning behind these choices is in [docs/domain-model.md](docs/domain-model.md).
 
 ## Getting Started (backend)
 
@@ -83,6 +110,21 @@ Invoke-RestMethod http://localhost:8080/api/health
 
 The response should contain `status` with the value `UP`.
 
+### 5. Run the tests
+
+The repository tests use their own database, so they never touch development data. Create it once:
+
+```sql
+CREATE DATABASE ecommerce_test OWNER ecommerce_user;
+```
+
+Then run the tests, using the same `DB_PASSWORD` variable:
+
+```powershell
+cd backend
+.\mvnw.cmd test
+```
+
 ## Status
 
-Phase 1 (backend foundation) is complete. Next: the domain model.
+Phase 2 (domain model) is complete: entities, repositories and repository tests. Next: authentication.

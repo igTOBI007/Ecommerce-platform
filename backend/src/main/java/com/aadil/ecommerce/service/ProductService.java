@@ -4,13 +4,21 @@ import com.aadil.ecommerce.dto.ProductRequest;
 import com.aadil.ecommerce.dto.ProductResponse;
 import com.aadil.ecommerce.entity.Category;
 import com.aadil.ecommerce.entity.Product;
+import com.aadil.ecommerce.exception.BadRequestException;
 import com.aadil.ecommerce.exception.ConflictException;
 import com.aadil.ecommerce.exception.ResourceNotFoundException;
 import com.aadil.ecommerce.mapper.ProductMapper;
 import com.aadil.ecommerce.repository.CategoryRepository;
 import com.aadil.ecommerce.repository.ProductRepository;
+import com.aadil.ecommerce.specification.ProductSpecifications;
+import java.math.BigDecimal;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,9 +26,34 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ProductService {
 
+    private static final Set<String> SORTABLE_FIELDS =
+            Set.of("name", "price", "createdAt", "stockQuantity");
+
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final ProductMapper productMapper;
+
+    @Transactional(readOnly = true)
+    public Page<ProductResponse> search(
+            String search, Long categoryId, BigDecimal minPrice, BigDecimal maxPrice,
+            Pageable pageable) {
+
+        if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
+            throw new BadRequestException("minPrice cannot be greater than maxPrice");
+        }
+        for (Sort.Order order : pageable.getSort()) {
+            if (!SORTABLE_FIELDS.contains(order.getProperty())) {
+                throw new BadRequestException("Cannot sort by '" + order.getProperty()
+                        + "'. Allowed fields: name, price, createdAt, stockQuantity");
+            }
+        }
+
+        Specification<Product> specification =
+                ProductSpecifications.withFilters(search, categoryId, minPrice, maxPrice);
+
+        return productRepository.findAll(specification, pageable)
+                .map(productMapper::toResponse);
+    }
 
     @Transactional(readOnly = true)
     public ProductResponse findById(Long id) {

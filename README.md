@@ -24,7 +24,7 @@ A full-stack e-commerce application built step by step with Spring Boot, Postgre
 ## Features
 
 - User registration and login with JWT and role-based access (user and admin): done
-- Product catalog with categories, search, filters, sorting and pagination: planned
+- Product catalog with categories, search, filters, sorting and pagination: done
 - Shopping cart, checkout and order history: planned
 - Admin dashboard for managing products, categories and orders: planned
 - API documentation with Swagger: planned
@@ -64,7 +64,7 @@ The reasoning behind these choices is in [docs/domain-model.md](docs/domain-mode
 
 ## API
 
-A Postman collection is in [docs/postman](docs/postman/ecommerce-platform.postman_collection.json). Import it, run **Register**, then **Login** (it stores the token for you), then the protected requests.
+A Postman collection is in [docs/postman](docs/postman/ecommerce-platform.postman_collection.json). Import it and run the folders top to bottom: **Auth** (register and log in, as a user and as an admin), **Categories**, **Products**, and finally **Cleanup**, which removes the data the earlier folders created.
 
 ### How authentication works
 
@@ -83,6 +83,16 @@ Tokens last 60 minutes. The user's roles are stored inside the token, so a user 
 | POST | `/api/auth/login` | Public | Returns a JWT for valid credentials |
 | GET | `/api/users/me` | Any logged-in user | Returns the current user's details |
 | GET | `/api/admin/ping` | `ROLE_ADMIN` | Confirms admin access |
+| GET | `/api/categories` | Public | Lists categories, sorted by name |
+| GET | `/api/categories/{id}` | Public | Returns one category |
+| POST | `/api/categories` | `ROLE_ADMIN` | Creates a category (201 with a `Location` header) |
+| PUT | `/api/categories/{id}` | `ROLE_ADMIN` | Updates a category |
+| DELETE | `/api/categories/{id}` | `ROLE_ADMIN` | Deletes a category (204), refused with 409 while products use it |
+| GET | `/api/products` | Public | Searches, filters, sorts and pages through products |
+| GET | `/api/products/{id}` | Public | Returns one product |
+| POST | `/api/products` | `ROLE_ADMIN` | Creates a product (201 with a `Location` header) |
+| PUT | `/api/products/{id}` | `ROLE_ADMIN` | Updates a product |
+| DELETE | `/api/products/{id}` | `ROLE_ADMIN` | Deletes a product (204), refused with 409 while carts or orders use it |
 
 ### Register
 
@@ -104,7 +114,7 @@ The full name is required, the email must be valid, and the password must be 8 t
   "fullName": "Demo User",
   "email": "demo@example.com",
   "roles": ["ROLE_USER"],
-  "createdAt": "2026-12-15T10:00:00Z"
+  "createdAt": "2026-12-23T10:00:00Z"
 }
 ```
 
@@ -131,19 +141,103 @@ Response `200 OK`:
     "fullName": "Demo User",
     "email": "demo@example.com",
     "roles": ["ROLE_USER"],
-    "createdAt": "2026-12-15T10:00:00Z"
+    "createdAt": "2026-12-23T10:00:00Z"
   }
 }
 ```
+
+### Categories
+
+`POST /api/categories` and `PUT /api/categories/{id}` take:
+
+```json
+{
+  "name": "Phones",
+  "description": "Smartphones"
+}
+```
+
+The name is required (at most 100 characters) and must be unique, ignoring case. The description is optional (at most 500 characters).
+
+### Products
+
+`POST /api/products` and `PUT /api/products/{id}` take:
+
+```json
+{
+  "name": "Pixel 9",
+  "description": "A phone",
+  "price": 799.5,
+  "stockQuantity": 10,
+  "imageUrl": null,
+  "categoryId": 3
+}
+```
+
+The name is required, the price must be at least 0.01 with at most two decimals, the stock cannot be negative, and the category must exist (otherwise 404).
+
+### Listing products
+
+`GET /api/products` accepts these optional query parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `search` | Text the product name contains (case-insensitive) |
+| `categoryId` | Only products in this category |
+| `minPrice`, `maxPrice` | Price range (a minimum above the maximum gives 400) |
+| `page` | Page number, starting at 0 |
+| `size` | Page size, 20 by default and 100 at most |
+| `sort` | `name`, `price`, `createdAt` or `stockQuantity`, followed by `,asc` or `,desc` (any other field gives 400) |
+
+Example: `GET /api/products?search=pixel&minPrice=500&sort=price,asc&page=0&size=10`
+
+Response `200 OK`:
+
+```json
+{
+  "content": [
+    {
+      "id": 1,
+      "name": "Pixel 9",
+      "description": "A phone",
+      "price": 799.50,
+      "stockQuantity": 10,
+      "imageUrl": null,
+      "categoryId": 3,
+      "categoryName": "Phones",
+      "createdAt": "2026-12-23T10:00:00Z"
+    }
+  ],
+  "page": {
+    "size": 10,
+    "number": 0,
+    "totalElements": 1,
+    "totalPages": 1
+  }
+}
+```
+
+### Creating an admin account
+
+The write endpoints need `ROLE_ADMIN`. Register an account normally, then give it the role in the database:
+
+```sql
+INSERT INTO user_roles (user_id, role_id)
+SELECT u.id, r.id FROM users u, roles r
+WHERE u.email = 'admin@example.com' AND r.name = 'ROLE_ADMIN';
+```
+
+Log in again afterwards, because the roles are part of the token.
 
 ### Error responses
 
 | Status | When |
 |---|---|
-| 400 Bad Request | The request body breaks a validation rule |
+| 400 Bad Request | The request body or a query parameter breaks a rule (for example an invalid price, an unknown sort field or a price range the wrong way round) |
 | 401 Unauthorized | Wrong credentials at login, or a missing, malformed or expired token |
 | 403 Forbidden | A valid token without the required role |
-| 409 Conflict | The email is already registered |
+| 404 Not Found | The category or product does not exist, or a product names a category that does not exist |
+| 409 Conflict | The email or category name is already taken, or a category or product is still in use and cannot be deleted |
 
 A wrong password and an unknown email return the same 401 response, so the API does not reveal which emails have accounts.
 
@@ -216,4 +310,4 @@ cd backend
 
 ## Status
 
-Phase 3 (authentication) is complete: registration, login with JWT, role-based access and tests. Next: product and category APIs.
+Phase 4 (catalog) is complete: categories and products with search, filters, sorting and pagination, covered by 135 automated tests. Next: the shopping cart and orders.

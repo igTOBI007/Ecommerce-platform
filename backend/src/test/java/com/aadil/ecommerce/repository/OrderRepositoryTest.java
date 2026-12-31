@@ -117,4 +117,33 @@ class OrderRepositoryTest {
 
         assertThat(found.getItems().get(0).getUnitPrice()).isEqualByComparingTo("100.00");
     }
+
+    @Test
+    void changeStatus_changesTheOrderWhenTheCurrentStatusMatches() {
+        Order order = orderRepository.save(newOrder(savedUser("status@example.com"), "100.00"));
+
+        int updatedRows = orderRepository.changeStatus(
+                order.getId(), OrderStatus.PENDING, OrderStatus.PAID);
+
+        assertThat(updatedRows).isEqualTo(1);
+        assertThat(statusInDatabase(order)).isEqualTo(OrderStatus.PAID);
+    }
+
+    @Test
+    void changeStatus_changesNothingWhenAnotherRequestWasFaster() {
+        Order order = orderRepository.save(newOrder(savedUser("status@example.com"), "100.00"));
+        orderRepository.changeStatus(order.getId(), OrderStatus.PENDING, OrderStatus.CANCELLED);
+
+        int updatedRows = orderRepository.changeStatus(
+                order.getId(), OrderStatus.PENDING, OrderStatus.PAID);
+
+        assertThat(updatedRows).isZero();
+        assertThat(statusInDatabase(order)).isEqualTo(OrderStatus.CANCELLED);
+    }
+
+    // The update skips Hibernate's session, so clear it before reading the real value.
+    private OrderStatus statusInDatabase(Order order) {
+        entityManager.clear();
+        return orderRepository.findById(order.getId()).orElseThrow().getStatus();
+    }
 }

@@ -6,6 +6,7 @@ import com.aadil.ecommerce.entity.Cart;
 import com.aadil.ecommerce.entity.CartItem;
 import com.aadil.ecommerce.entity.Order;
 import com.aadil.ecommerce.entity.OrderItem;
+import com.aadil.ecommerce.entity.OrderStatus;
 import com.aadil.ecommerce.entity.Product;
 import com.aadil.ecommerce.entity.User;
 import com.aadil.ecommerce.exception.BadRequestException;
@@ -82,8 +83,57 @@ public class OrderService {
     public OrderResponse findMyOrder(String email, Long orderId) {
         return orderRepository.findByIdAndUserEmail(orderId, email)
                 .map(orderMapper::toResponse)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Order " + orderId + " was not found"));
+                .orElseThrow(() -> orderNotFound(orderId));
+    }
+
+    // Customers may cancel only unpaid orders, because a paid order would need a refund.
+    @Transactional
+    public OrderResponse cancelMyOrder(String email, Long orderId) {
+        Order order = orderRepository.findByIdAndUserEmail(orderId, email)
+                .orElseThrow(() -> orderNotFound(orderId));
+
+        if (order.getStatus() != OrderStatus.PENDING) {
+            throw new ConflictException("Only a pending order can be cancelled");
+        }
+        return changeStatus(order, OrderStatus.CANCELLED);
+    }
+
+    @Transactional
+    public OrderResponse updateStatus(Long orderId, OrderStatus next) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> orderNotFound(orderId));
+
+        return changeStatus(order, next);
+    }
+
+    private OrderResponse changeStatus(Order order, OrderStatus next) {
+        OrderStatus current = order.getStatus();
+        if (!current.canChangeTo(next)) {
+            throw new ConflictException("An order cannot change from " + current + " to " + next);
+        }
+
+        int updatedRows = orderRepository.changeStatus(order.getId(), current, next);
+        if (updatedRows == 0) {
+            throw new ConflictException("The order was changed by another request");
+        }
+
+        if (next == OrderStatus.CANCELLED) {
+            returnStock(order);
+        }
+
+        order.setStatus(next);
+        return orderMapper.toResponse(order);
+    }
+
+    private void returnStock(Order order) {
+        order.getItems().stream()
+                .sorted(Comparator.comparing((OrderItem item) -> item.getProduct().getId()))
+                .forEach(item -> productRepository.increaseStock(
+                        item.getProduct().getId(), item.getQuantity()));
+    }
+
+    private ResourceNotFoundException orderNotFound(Long orderId) {
+        return new ResourceNotFoundException("Order " + orderId + " was not found");
     }
 
     // Every checkout updates products in the same order, so two checkouts cannot deadlock.

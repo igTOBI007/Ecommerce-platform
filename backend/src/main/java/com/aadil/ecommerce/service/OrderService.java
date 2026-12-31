@@ -10,6 +10,7 @@ import com.aadil.ecommerce.entity.Product;
 import com.aadil.ecommerce.entity.User;
 import com.aadil.ecommerce.exception.BadRequestException;
 import com.aadil.ecommerce.exception.ConflictException;
+import com.aadil.ecommerce.exception.ResourceNotFoundException;
 import com.aadil.ecommerce.mapper.OrderMapper;
 import com.aadil.ecommerce.repository.CartRepository;
 import com.aadil.ecommerce.repository.OrderRepository;
@@ -19,6 +20,10 @@ import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class OrderService {
+
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt", "id");
 
     private final OrderRepository orderRepository;
     private final CartRepository cartRepository;
@@ -61,11 +68,31 @@ public class OrderService {
 
         return orderMapper.toResponse(saved);
     }
+
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> findMyOrders(String email, Pageable pageable) {
+        Pageable newestFirst = PageRequest.of(
+                pageable.getPageNumber(), pageable.getPageSize(), NEWEST_FIRST);
+
+        return orderRepository.findByUserEmail(email, newestFirst).map(orderMapper::toResponse);
+    }
+
+    // Someone else's order gives the same 404 as a missing one, so ids reveal nothing.
+    @Transactional(readOnly = true)
+    public OrderResponse findMyOrder(String email, Long orderId) {
+        return orderRepository.findByIdAndUserEmail(orderId, email)
+                .map(orderMapper::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Order " + orderId + " was not found"));
+    }
+
+    // Every checkout updates products in the same order, so two checkouts cannot deadlock.
     private List<CartItem> inProductIdOrder(Cart cart) {
         return cart.getItems().stream()
                 .sorted(Comparator.comparing((CartItem item) -> item.getProduct().getId()))
                 .toList();
     }
+
     private OrderItem sell(CartItem cartItem) {
         Product product = cartItem.getProduct();
         int quantity = cartItem.getQuantity();
@@ -74,6 +101,7 @@ public class OrderService {
         if (updatedRows == 0) {
             throw new ConflictException("Not enough stock for '" + product.getName() + "'");
         }
+
         OrderItem orderItem = new OrderItem();
         orderItem.setProduct(product);
         orderItem.setQuantity(quantity);

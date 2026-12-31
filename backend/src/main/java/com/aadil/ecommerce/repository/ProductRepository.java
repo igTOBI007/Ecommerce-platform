@@ -25,8 +25,8 @@ public interface ProductRepository
     @EntityGraph(attributePaths = "category")
     Page<Product> findAll(Specification<Product> spec, Pageable pageable);
 
-    // checks and reduces the stock in one statement so two buyers can never share the last unit.
-    // returns 1 when the stock was reduced and 0 when there was not enough.
+    // Checks and reduces the stock in one statement, so two buyers can never share the last unit.
+    // Returns 1 when the stock was reduced and 0 when there was not enough.
     @Modifying
     @Query("""
             update Product p
@@ -34,4 +34,9 @@ public interface ProductRepository
             where p.id = :id and p.stockQuantity >= :quantity
             """)
     int decreaseStock(@Param("id") Long id, @Param("quantity") int quantity);
+
+    // Gives units back to the stock when an order is cancelled.
+    @Modifying
+    @Query("update Product p set p.stockQuantity = p.stockQuantity + :quantity where p.id = :id")
+    int increaseStock(@Param("id") Long id, @Param("quantity") int quantity);
 }

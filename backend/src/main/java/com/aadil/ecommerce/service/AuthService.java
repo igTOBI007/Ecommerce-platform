@@ -1,5 +1,8 @@
 package com.aadil.ecommerce.service;
 
+import com.aadil.ecommerce.config.JwtProperties;
+import com.aadil.ecommerce.dto.LoginRequest;
+import com.aadil.ecommerce.dto.LoginResponse;
 import com.aadil.ecommerce.dto.RegisterRequest;
 import com.aadil.ecommerce.dto.UserResponse;
 import com.aadil.ecommerce.entity.Role;
@@ -12,6 +15,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +28,9 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuthenticationManager authenticationManager;
+    private final TokenService tokenService;
+    private final JwtProperties jwtProperties;
 
     @Transactional
     public UserResponse register(RegisterRequest request) {
@@ -44,6 +52,26 @@ public class AuthService {
 
         User saved = userRepository.save(user);
         return toResponse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public LoginResponse login(LoginRequest request) {
+        String email = request.email().trim().toLowerCase(Locale.ROOT);
+
+        authenticationManager.authenticate(
+                UsernamePasswordAuthenticationToken.unauthenticated(email, request.password()));
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Authenticated user could not be loaded: " + email));
+
+        String token = tokenService.generateToken(user);
+
+        return new LoginResponse(
+                token,
+                "Bearer",
+                jwtProperties.expirationMinutes() * 60,
+                toResponse(user));
     }
 
     private UserResponse toResponse(User user) {

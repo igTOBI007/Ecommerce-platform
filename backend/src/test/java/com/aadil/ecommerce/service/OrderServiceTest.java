@@ -16,11 +16,13 @@ import com.aadil.ecommerce.dto.OrderResponse;
 import com.aadil.ecommerce.entity.Cart;
 import com.aadil.ecommerce.entity.CartItem;
 import com.aadil.ecommerce.entity.Order;
+import com.aadil.ecommerce.entity.OrderItem;
 import com.aadil.ecommerce.entity.OrderStatus;
 import com.aadil.ecommerce.entity.Product;
 import com.aadil.ecommerce.entity.User;
 import com.aadil.ecommerce.exception.BadRequestException;
 import com.aadil.ecommerce.exception.ConflictException;
+import com.aadil.ecommerce.exception.ResourceNotFoundException;
 import com.aadil.ecommerce.mapper.OrderMapper;
 import com.aadil.ecommerce.repository.CartRepository;
 import com.aadil.ecommerce.repository.OrderRepository;
@@ -164,5 +166,103 @@ class OrderServiceTest {
 
         verify(orderRepository, never()).save(any());
         assertThat(cart.getItems()).hasSize(1);
+    }
+
+    private void savedOrder(OrderStatus status) {
+        Product product = new Product();
+        product.setId(4L);
+        product.setName("Pixel");
+
+        OrderItem item = new OrderItem();
+        item.setProduct(product);
+        item.setQuantity(2);
+        item.setUnitPrice(new BigDecimal("799.50"));
+
+        Order order = new Order();
+        order.setId(7L);
+        order.setUser(user);
+        order.setStatus(status);
+        order.addItem(item);
+
+        lenient().when(orderRepository.findById(7L)).thenReturn(Optional.of(order));
+        lenient().when(orderRepository.findByIdAndUserEmail(7L, EMAIL)).thenReturn(Optional.of(order));
+        lenient().when(orderRepository.changeStatus(anyLong(), any(), any())).thenReturn(1);
+    }
+
+    @Test
+    void cancelMyOrder_cancelsAPendingOrderAndReturnsTheStock() {
+        savedOrder(OrderStatus.PENDING);
+
+        OrderResponse response = orderService.cancelMyOrder(EMAIL, 7L);
+
+        assertThat(response.status()).isEqualTo(OrderStatus.CANCELLED);
+        verify(productRepository).increaseStock(4L, 2);
+    }
+
+    @Test
+    void cancelMyOrder_rejectsAPaidOrder() {
+        savedOrder(OrderStatus.PAID);
+
+        assertThatThrownBy(() -> orderService.cancelMyOrder(EMAIL, 7L))
+                .isInstanceOf(ConflictException.class);
+
+        verify(productRepository, never()).increaseStock(anyLong(), anyInt());
+    }
+
+    @Test
+    void cancelMyOrder_throwsForAnOrderThatIsNotMine() {
+        when(orderRepository.findByIdAndUserEmail(8L, EMAIL)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> orderService.cancelMyOrder(EMAIL, 8L))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void cancelMyOrder_returnsNoStockWhenAnotherRequestWasFaster() {
+        savedOrder(OrderStatus.PENDING);
+        when(orderRepository.changeStatus(7L, OrderStatus.PENDING, OrderStatus.CANCELLED)).thenReturn(0);
+
+        assertThatThrownBy(() -> orderService.cancelMyOrder(EMAIL, 7L))
+                .isInstanceOf(ConflictException.class);
+
+        verify(productRepository, never()).increaseStock(anyLong(), anyInt());
+    }
+
+    @Test
+    void updateStatus_marksAPendingOrderAsPaidWithoutTouchingStock() {
+        savedOrder(OrderStatus.PENDING);
+
+        OrderResponse response = orderService.updateStatus(7L, OrderStatus.PAID);
+
+        assertThat(response.status()).isEqualTo(OrderStatus.PAID);
+        verify(productRepository, never()).increaseStock(anyLong(), anyInt());
+    }
+
+    @Test
+    void updateStatus_returnsTheStockWhenAPaidOrderIsCancelled() {
+        savedOrder(OrderStatus.PAID);
+
+        orderService.updateStatus(7L, OrderStatus.CANCELLED);
+
+        verify(productRepository).increaseStock(4L, 2);
+    }
+
+    @Test
+    void updateStatus_rejectsAChangeThatIsNotAllowed() {
+        savedOrder(OrderStatus.DELIVERED);
+
+        assertThatThrownBy(() -> orderService.updateStatus(7L, OrderStatus.PENDING))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("DELIVERED");
+
+        verify(orderRepository, never()).changeStatus(anyLong(), any(), any());
+    }
+
+    @Test
+    void updateStatus_throwsForAnUnknownOrder() {
+        when(orderRepository.findById(8L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> orderService.updateStatus(8L, OrderStatus.PAID))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 }

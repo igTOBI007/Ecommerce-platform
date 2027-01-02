@@ -25,10 +25,21 @@ A full-stack e-commerce application built step by step with Spring Boot, Postgre
 
 - User registration and login with JWT and role-based access (user and admin): done
 - Product catalog with categories, search, filters, sorting and pagination: done
-- Shopping cart, checkout and order history: planned
-- Admin dashboard for managing products, categories and orders: planned
+- Shopping cart with stock checks: done
+- Checkout, order history and cancelling: done
+- Admin order management with status rules: done
+- Admin dashboard (user interface): planned
 - API documentation with Swagger: planned
 - Live deployment: planned
+
+## Engineering Highlights
+
+- **No overselling:** checkout checks and reduces stock in one atomic SQL statement. A test runs 20 concurrent buyers against 5 units, and exactly 5 succeed.
+- **All-or-nothing checkout:** stock, order and cart change in one transaction. A test proves that a failed checkout leaves the database unchanged.
+- **Measured performance:** batch fetching reduced listing ten orders from 22 SQL statements to 4, and a test guards against regressions.
+- **Private by design:** users come from the signed token, and another customer's order returns 404.
+
+The reasoning is in [docs/domain-model.md](docs/domain-model.md).
 
 ## Repository Structure
 
@@ -58,13 +69,13 @@ erDiagram
 | User, Role | Accounts and their permissions (many-to-many) |
 | Category, Product | The catalog, where each product belongs to one category |
 | Cart, CartItem | A user's current basket, one cart per user |
-| Order, OrderItem | A completed purchase, with the price recorded at purchase time |
+| Order, OrderItem | A placed order with its status, and the price recorded at purchase time |
 
 The reasoning behind these choices is in [docs/domain-model.md](docs/domain-model.md).
 
 ## API
 
-A Postman collection is in [docs/postman](docs/postman/ecommerce-platform.postman_collection.json). Import it and run the folders top to bottom: **Auth** (register and log in, as a user and as an admin), **Categories**, **Products**, and finally **Cleanup**, which removes the data the earlier folders created.
+A Postman collection is in [docs/postman](docs/postman/ecommerce-platform.postman_collection.json). Import it and run the folders top to bottom: **Auth** (register and log in, as a user and as an admin), **Categories**, **Products**, **Cart**, **Orders**, **Admin orders**, and finally **Cleanup**. Each run leaves one demo category and product behind, because ordered products cannot be deleted.
 
 ### How authentication works
 
@@ -93,6 +104,17 @@ Tokens last 60 minutes. The user's roles are stored inside the token, so a user 
 | POST | `/api/products` | `ROLE_ADMIN` | Creates a product (201 with a `Location` header) |
 | PUT | `/api/products/{id}` | `ROLE_ADMIN` | Updates a product |
 | DELETE | `/api/products/{id}` | `ROLE_ADMIN` | Deletes a product (204), refused with 409 while carts or orders use it |
+| GET | `/api/cart` | Any logged-in user | Returns the user's cart with totals |
+| POST | `/api/cart/items` | Any logged-in user | Adds a product, or increases its quantity |
+| PUT | `/api/cart/items/{productId}` | Any logged-in user | Changes a quantity |
+| DELETE | `/api/cart/items/{productId}` | Any logged-in user | Removes one product |
+| DELETE | `/api/cart` | Any logged-in user | Empties the cart |
+| POST | `/api/orders` | Any logged-in user | Places an order from the cart (201 with a `Location` header) |
+| GET | `/api/orders` | Any logged-in user | Lists the user's own orders, newest first |
+| GET | `/api/orders/{id}` | The order's owner | Returns one order |
+| POST | `/api/orders/{id}/cancel` | The order's owner | Cancels a pending order and returns the stock |
+| GET | `/api/admin/orders` | `ROLE_ADMIN` | Lists all orders, newest first, optionally filtered by `status` |
+| PUT | `/api/admin/orders/{id}/status` | `ROLE_ADMIN` | Changes the status of an order |
 
 ### Register
 
@@ -217,9 +239,99 @@ Response `200 OK`:
 }
 ```
 
+### Cart
+
+`POST /api/cart/items` takes a product and a quantity from 1 to 100:
+
+```json
+{
+  "productId": 1,
+  "quantity": 2
+}
+```
+
+`PUT /api/cart/items/{productId}` takes only the `quantity`. Every cart endpoint responds `200 OK` with the updated cart:
+
+```json
+{
+  "items": [
+    {
+      "productId": 1,
+      "productName": "Pixel 9",
+      "imageUrl": null,
+      "unitPrice": 799.50,
+      "quantity": 2,
+      "lineTotal": 1599.00,
+      "availableStock": 10
+    }
+  ],
+  "totalQuantity": 2,
+  "totalAmount": 1599.00
+}
+```
+
+The cart always shows current prices and does not reserve stock. Checkout checks the stock again.
+
+### Placing an order
+
+`POST /api/orders` turns the user's cart into an order. It needs only an address (at most 500 characters), because the items come from the cart and the prices from the database:
+
+```json
+{
+  "shippingAddress": "12 MG Road, Bengaluru 560001"
+}
+```
+
+Response `201 Created`:
+
+```json
+{
+  "id": 1,
+  "status": "PENDING",
+  "totalAmount": 1599.00,
+  "shippingAddress": "12 MG Road, Bengaluru 560001",
+  "createdAt": "2026-12-31T06:55:28Z",
+  "items": [
+    {
+      "productId": 1,
+      "productName": "Pixel 9",
+      "quantity": 2,
+      "unitPrice": 799.50,
+      "lineTotal": 1599.00
+    }
+  ]
+}
+```
+
+The order keeps the prices paid, even if a product's price changes later. Order lists accept `page` and `size` (10 by default for customers, 20 for admins, 100 at most) and are always sorted newest first.
+
+### Order status
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> PAID
+    PAID --> SHIPPED
+    SHIPPED --> DELIVERED
+    PENDING --> CANCELLED
+    PAID --> CANCELLED
+    DELIVERED --> [*]
+    CANCELLED --> [*]
+```
+
+Any other change gives 409. Customers can cancel only while an order is `PENDING`, and admins can also cancel a `PAID` order. Cancelling returns the stock.
+
+Admins change a status with `PUT /api/admin/orders/{id}/status`:
+
+```json
+{
+  "status": "PAID"
+}
+```
+
 ### Creating an admin account
 
-The write endpoints need `ROLE_ADMIN`. Register an account normally, then give it the role in the database:
+The write endpoints for the catalog and the admin order endpoints need `ROLE_ADMIN`. Register an account normally, then give it the role in the database:
 
 ```sql
 INSERT INTO user_roles (user_id, role_id)
@@ -233,11 +345,11 @@ Log in again afterwards, because the roles are part of the token.
 
 | Status | When |
 |---|---|
-| 400 Bad Request | The request body or a query parameter breaks a rule (for example an invalid price, an unknown sort field or a price range the wrong way round) |
+| 400 Bad Request | The request body or a query parameter breaks a rule (for example an invalid price, an unknown sort field or an unknown order status), or the cart is empty at checkout |
 | 401 Unauthorized | Wrong credentials at login, or a missing, malformed or expired token |
 | 403 Forbidden | A valid token without the required role |
-| 404 Not Found | The category or product does not exist, or a product names a category that does not exist |
-| 409 Conflict | The email or category name is already taken, or a category or product is still in use and cannot be deleted |
+| 404 Not Found | The category, product or order does not exist, the product is not in the cart, or the order belongs to someone else |
+| 409 Conflict | The email or category name is already taken, a category or product is still in use and cannot be deleted, there is not enough stock, or the order status change is not allowed |
 
 A wrong password and an unknown email return the same 401 response, so the API does not reveal which emails have accounts.
 
@@ -310,4 +422,4 @@ cd backend
 
 ## Status
 
-Phase 4 (catalog) is complete: categories and products with search, filters, sorting and pagination, covered by 135 automated tests. Next: the shopping cart and orders.
+Phase 5 (cart and orders) is complete: cart, checkout, order history, cancelling and admin order management, covered by 226 automated tests. Next: consistent error responses and API documentation with Swagger.

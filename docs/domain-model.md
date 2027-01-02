@@ -10,7 +10,7 @@
 | Product | `products` | Stores product details, including price, available stock and category. |
 | Cart | `carts` | Represents a user's shopping cart. Each user can have only one cart. |
 | CartItem | `cart_items` | Stores the products added to a cart along with their quantities. |
-| Order | `orders` | Stores completed purchases, including order status, total amount and shipping address. |
+| Order | `orders` | Stores placed orders, including order status, total amount and shipping address. |
 | OrderItem | `order_items` | Stores purchased products, quantities and the price of each product at the time of purchase. |
 
 ## Key Design Decisions
@@ -46,3 +46,24 @@ Important rules are enforced directly by the database:
 
 ### 9. Database Schema Management
 During development, `ddl-auto: update` is used to automatically create and update database tables based on the entity classes. For production environments, a migration tool such as Flyway is a better option because it provides controlled database schema updates.
+
+### 10. Preventing Overselling
+Checkout reduces stock with one conditional SQL statement: subtract the quantity only if enough stock is left. If no row changes, the checkout fails with 409. Reading the stock first and saving it afterwards would let two customers buy the same last unit. Pessimistic locking would also work, but it holds locks for longer. Optimistic locking would need retries during busy sales.
+
+### 11. Checkout as One Transaction
+Reducing stock, saving the order and emptying the cart happen in one transaction, so a failure undoes all of them. Products are always updated in id order, so two checkouts cannot wait for each other forever (a deadlock).
+
+### 12. Order Status Rules
+The allowed status changes are defined inside the `OrderStatus` enum, so every part of the application follows the same rules. The database update changes the status only if it is still the expected one. This way, two cancel requests at the same moment cannot return the stock twice.
+
+### 13. Order Ownership
+An order is always loaded by its id and its owner together. Someone else's order returns 404 instead of 403, so nobody can find out which order ids exist.
+
+### 14. Avoiding N+1 Queries
+Lazy loading could run extra queries for every order in a list. `default_batch_fetch_size` loads related data for up to 50 entities at once, which reduced listing ten orders from 22 SQL statements to 4. Join fetching was not used, because Hibernate would have to apply the paging in memory.
+
+## Known Limitations
+
+- Order items store the price, but not the product name, so renaming a product also changes how old orders look.
+- If an admin edits a product while it is being sold, saving the product can overwrite the new stock value.
+- The cart does not reserve stock.

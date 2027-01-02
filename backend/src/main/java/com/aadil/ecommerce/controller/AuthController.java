@@ -1,12 +1,13 @@
 package com.aadil.ecommerce.controller;
 
+import com.aadil.ecommerce.dto.ApiError;
 import com.aadil.ecommerce.dto.LoginRequest;
 import com.aadil.ecommerce.dto.LoginResponse;
 import com.aadil.ecommerce.dto.RegisterRequest;
 import com.aadil.ecommerce.dto.UserResponse;
 import com.aadil.ecommerce.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,9 +36,11 @@ public class AuthController {
         return ResponseEntity.ok(authService.login(request));
     }
 
+    // The same answer for a wrong password and an unknown email, so login never reveals who has an account.
     @ExceptionHandler(AuthenticationException.class)
-    public ResponseEntity<Map<String, String>> handleAuthenticationFailure() {
+    public ResponseEntity<ApiError> handleAuthenticationFailure(HttpServletRequest request) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(Map.of("error", "Invalid email or password"));
+                .body(ApiError.of(HttpStatus.UNAUTHORIZED, "Invalid email or password",
+                        request.getRequestURI()));
     }
 }

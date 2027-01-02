@@ -43,4 +43,9 @@ public class OrderController {
     public OrderResponse findOne(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
         return orderService.findMyOrder(jwt.getSubject(), id);
     }
+
+    @PostMapping("/{id}/cancel")
+    public OrderResponse cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+        return orderService.cancelMyOrder(jwt.getSubject(), id);
+    }
 }

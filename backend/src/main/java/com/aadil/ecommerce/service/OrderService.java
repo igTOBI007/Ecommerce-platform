@@ -72,10 +72,8 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public Page<OrderResponse> findMyOrders(String email, Pageable pageable) {
-        Pageable newestFirst = PageRequest.of(
-                pageable.getPageNumber(), pageable.getPageSize(), NEWEST_FIRST);
-
-        return orderRepository.findByUserEmail(email, newestFirst).map(orderMapper::toResponse);
+        return orderRepository.findByUserEmail(email, newestFirst(pageable))
+                .map(orderMapper::toResponse);
     }
 
     // Someone else's order gives the same 404 as a missing one, so ids reveal nothing.
@@ -104,6 +102,21 @@ public class OrderService {
                 .orElseThrow(() -> orderNotFound(orderId));
 
         return changeStatus(order, next);
+    }
+
+    // Every customer's orders, optionally only those with one status. For admins only.
+    @Transactional(readOnly = true)
+    public Page<OrderResponse> findAllOrders(OrderStatus status, Pageable pageable) {
+        Pageable newestFirst = newestFirst(pageable);
+        Page<Order> orders = status == null
+                ? orderRepository.findAll(newestFirst)
+                : orderRepository.findByStatus(status, newestFirst);
+
+        return orders.map(orderMapper::toResponse);
+    }
+
+    private Pageable newestFirst(Pageable pageable) {
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), NEWEST_FIRST);
     }
 
     private OrderResponse changeStatus(Order order, OrderStatus next) {

@@ -17,6 +17,8 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     Page<Order> findByUserEmail(String email, Pageable pageable);
 
+    Page<Order> findByStatus(OrderStatus status, Pageable pageable);
+
     Optional<Order> findByIdAndUserEmail(Long id, String email);
 
     // Changes the status only if it is still the expected one, so two requests cannot both succeed.

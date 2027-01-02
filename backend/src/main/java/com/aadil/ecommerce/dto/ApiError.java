@@ -1,6 +1,8 @@
 package com.aadil.ecommerce.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 public record ApiError(
@@ -8,9 +10,17 @@ public record ApiError(
         int status,
         String error,
         String message,
-        String path) {
+        String path,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        Map<String, String> fieldErrors) {
 
     public static ApiError of(HttpStatus status, String message, String path) {
-        return new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message, path);
+        return of(status, message, path, Map.of());
+    }
+
+    public static ApiError of(HttpStatus status, String message, String path,
+                              Map<String, String> fieldErrors) {
+        return new ApiError(Instant.now(), status.value(), status.getReasonPhrase(),
+                message, path, fieldErrors);
     }
 }

@@ -1,6 +1,10 @@
 package com.aadil.ecommerce.exception;
 
 import com.aadil.ecommerce.dto.ApiError;
+import java.util.Comparator;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpHeaders;
@@ -10,7 +14,9 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -50,7 +56,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "Something went wrong. Please try again later.", new HttpHeaders(), request);
     }
 
-    // Every built-in Spring MVC exception ends up here, for example malformed JSON.
+    // Validation failures: name every invalid field, so a form can show each message in place.
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex, HttpHeaders headers, HttpStatusCode statusCode,
+            WebRequest request) {
+        // A field can break two rules at once. Sorting makes sure we always keep the same message.
+        Map<String, String> fieldErrors = ex.getBindingResult().getFieldErrors().stream()
+                .sorted(Comparator.comparing(FieldError::getDefaultMessage))
+                .collect(Collectors.toMap(
+                        FieldError::getField,
+                        FieldError::getDefaultMessage,
+                        (first, second) -> first,
+                        TreeMap::new));
+
+        ApiError body = ApiError.of(
+                HttpStatus.BAD_REQUEST, "Some fields are invalid", pathOf(request), fieldErrors);
+        return new ResponseEntity<>(body, headers, HttpStatus.BAD_REQUEST);
+    }
+
+    // Every other built-in Spring MVC exception ends up here, for example malformed JSON.
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception ex, Object body, HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
@@ -72,7 +97,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private ResponseEntity<Object> respond(
             HttpStatus status, String message, HttpHeaders headers, WebRequest request) {
-        String path = ((ServletWebRequest) request).getRequest().getRequestURI();
-        return new ResponseEntity<>(ApiError.of(status, message, path), headers, status);
+        return new ResponseEntity<>(ApiError.of(status, message, pathOf(request)), headers, status);
+    }
+
+    private String pathOf(WebRequest request) {
+        return ((ServletWebRequest) request).getRequest().getRequestURI();
     }
 }

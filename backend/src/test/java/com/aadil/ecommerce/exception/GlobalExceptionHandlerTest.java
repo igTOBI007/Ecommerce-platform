@@ -56,6 +56,26 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void invalidFieldsAreNamedOneByOne() throws Exception {
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "fullName": "Alice", "email": "not-an-email", "password": "" }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Some fields are invalid"))
+                .andExpect(jsonPath("$.fieldErrors.length()").value(2))
+                .andExpect(jsonPath("$.fieldErrors.email").value("Email must be valid"))
+                .andExpect(jsonPath("$.fieldErrors.password").value("Password is required"));
+    }
+
+    @Test
+    void otherErrorsHaveNoFieldErrors() throws Exception {
+        mockMvc.perform(get("/api/products/999999"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    @Test
     void malformedJsonReturns400() throws Exception {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)

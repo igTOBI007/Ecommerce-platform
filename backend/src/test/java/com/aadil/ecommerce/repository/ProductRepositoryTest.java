@@ -81,4 +81,43 @@ class ProductRepositoryTest {
         assertThat(found.getPrice()).isEqualByComparingTo("19.99");
         assertThat(found.getCreatedAt()).isNotNull();
     }
+
+    @Test
+    void decreaseStock_reducesOnlyTheGivenProduct() {
+        Category phones = savedCategory("Phones");
+        Product pixel = savedProduct("Pixel", "799.00", phones);
+        Product galaxy = savedProduct("Galaxy", "699.00", phones);
+
+        int updatedRows = productRepository.decreaseStock(pixel.getId(), 3);
+
+        assertThat(updatedRows).isEqualTo(1);
+        assertThat(stockInDatabase(pixel)).isEqualTo(7);
+        assertThat(stockInDatabase(galaxy)).isEqualTo(10);
+    }
+
+    @Test
+    void decreaseStock_canSellTheLastUnit() {
+        Product pixel = savedProduct("Pixel", "799.00", savedCategory("Phones"));
+
+        int updatedRows = productRepository.decreaseStock(pixel.getId(), 10);
+
+        assertThat(updatedRows).isEqualTo(1);
+        assertThat(stockInDatabase(pixel)).isZero();
+    }
+
+    @Test
+    void decreaseStock_changesNothingWhenStockIsTooLow() {
+        Product pixel = savedProduct("Pixel", "799.00", savedCategory("Phones"));
+
+        int updatedRows = productRepository.decreaseStock(pixel.getId(), 11);
+
+        assertThat(updatedRows).isZero();
+        assertThat(stockInDatabase(pixel)).isEqualTo(10);
+    }
+
+    // The update skips Hibernate's session, so clear it before reading the real value.
+    private Integer stockInDatabase(Product product) {
+        entityManager.clear();
+        return productRepository.findById(product.getId()).orElseThrow().getStockQuantity();
+    }
 }
